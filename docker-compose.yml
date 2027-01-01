@@ -1,0 +1,69 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zeroday
+      # Set ZERODAY_DB_PASSWORD in .env before the first start (letters and digits only).
+      POSTGRES_PASSWORD: ${ZERODAY_DB_PASSWORD:-zeroday}
+      POSTGRES_DB: zeroday
+    volumes:
+      - zeroday_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zeroday -d zeroday"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  zeroday:
+    image: docker.io/mrmaddy/dwero-zeroday:${ZERODAY_VERSION:-0.0.6}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Runs the API and the job worker in one process (small-install mode).
+    command: ["--with-worker"]
+    # Hard memory cap for the API and the worker (the worker parses uploads in-process).
+    mem_limit: 2g
+    environment:
+      ZERODAY_DATABASE_URL: postgres://zeroday:${ZERODAY_DB_PASSWORD:-zeroday}@db:5432/zeroday
+      # Session cookies carry the Secure attribute unless this is false. Keep true behind HTTPS
+      # or on localhost. Set false only for plain-HTTP access from a trusted LAN (see
+      # README.md): passwords and sessions go unencrypted.
+      ZERODAY_COOKIE_SECURE: ${ZERODAY_COOKIE_SECURE:-true}
+      # Proxies whose X-Forwarded-For is trusted (IPs or CIDRs, comma separated). Empty trusts
+      # none. With the tls profile, set this to the compose network CIDR (see README.md).
+      ZERODAY_TRUSTED_PROXIES: ${ZERODAY_TRUSTED_PROXIES:-}
+      # Encrypts integration credentials (Jira/GitHub/GitLab/webhook secrets). Generate one with
+      # `openssl rand -base64 32` and export it before `docker compose up`. Without it, creating
+      # an integration that stores a secret returns 503 app_key_missing.
+      ZERODAY_APP_KEY: ${ZERODAY_APP_KEY:-}
+    volumes:
+      - zeroday_evidence:/var/lib/zeroday/objects
+    ports:
+      - "8080:8080"
+
+  # Optional TLS front door. Opt in with: docker compose --profile tls up -d
+  # Caddy terminates HTTPS with its local CA (tls internal) and proxies to zeroday:8080.
+  # Without the profile this service is not created and nothing above changes.
+  caddy:
+    image: caddy:2
+    profiles: ["tls"]
+    depends_on:
+      - zeroday
+    environment:
+      # Name the browser uses to reach the server, e.g. zeroday.lan or 192.168.1.50 (IP SAN).
+      ZERODAY_HOSTNAME: ${ZERODAY_HOSTNAME:-localhost}
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+
+volumes:
+  zeroday_pgdata:
+  zeroday_evidence:
+  caddy_data:
+  caddy_config:

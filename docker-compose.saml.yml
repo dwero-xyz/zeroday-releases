@@ -1,0 +1,69 @@
+# Optional SAML sign-in through a bundled Keycloak broker. OFF unless you pass this file:
+#
+#   deploy/saml/setup.sh --broker-url https://<broker name>:8443 --zeroday-url https://<zeroday name>
+#   deploy/saml/create-db.sh
+#   docker compose -f docker-compose.yml -f docker-compose.saml.yml up -d
+#
+# Without this file nothing here runs and docker-compose.yml is unchanged. See README.md.
+#
+# Layout: the customer's SAML IdP <-> saml-broker (Keycloak, production mode, plain HTTP on the
+# compose network only) <-> saml-front (nginx, TLS on 8443, forwards the broker realm only) <-> ZeroDay
+# (OIDC client of the broker). The admin console is not behind saml-front and is not published.
+#
+# Pinned: Keycloak 26.8.1 by tag and digest (released 2026-10-13; see README.md).
+# nginx-unprivileged is pinned by digest as well.
+services:
+  saml-broker:
+    image: quay.io/keycloak/keycloak:26.8.1@sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332
+    # Production mode. Never `start-dev`. The image builds the server at first start.
+    command: ["start", "--import-realm"]
+    env_file:
+      - deploy/saml/generated/saml.env
+    environment:
+      KC_DB: postgres
+      KC_HOSTNAME_STRICT: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "false"
+      KC_METRICS_ENABLED: "false"
+      KC_LOG_LEVEL: WARN
+    volumes:
+      - ./deploy/saml/generated/realm:/opt/keycloak/data/import:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    # Not published. Admin tasks run inside the container (see README.md).
+    mem_limit: 1g
+    restart: unless-stopped
+
+  saml-front:
+    image: docker.io/nginxinc/nginx-unprivileged@sha256:e2a8fca8aa356d66159aaf8a877a9c126773635adf210503eefaaeaffeed6ad7
+    env_file:
+      - deploy/saml/generated/saml.env
+    volumes:
+      - ${SAML_FRONT_CONF:-./deploy/saml/nginx/front-tls.conf}:/etc/nginx/conf.d/default.conf:ro
+    secrets:
+      - saml_tls_crt
+      - saml_tls_key
+    ports:
+      - "8443:8443"
+    depends_on:
+      - saml-broker
+    # The public name the browser and ZeroDay both use. It must resolve to this host's address
+    # from the browser and to this service from the ZeroDay container.
+    networks:
+      default:
+        aliases:
+          - ${SAML_BROKER_HOST:?set SAML_BROKER_HOST via deploy/saml/setup.sh}
+    mem_limit: 128m
+    restart: unless-stopped
+
+  zeroday:
+    env_file:
+      - deploy/saml/generated/zeroday.env
+
+# The customer certificate and key. Compose mounts them as read-only secrets for the front only.
+secrets:
+  saml_tls_crt:
+    file: ${SAML_TLS_DIR:-./deploy/saml/generated/tls}/tls.crt
+  saml_tls_key:
+    file: ${SAML_TLS_DIR:-./deploy/saml/generated/tls}/tls.key

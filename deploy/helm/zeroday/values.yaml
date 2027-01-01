@@ -1,0 +1,180 @@
+# Default values for the ZeroDay chart.
+#
+# Environment variables: every key under `config` is a ZERODAY_* name and goes into the ConfigMap. Every key under `secrets`
+# goes into the Secret. Pods read both through env (never plain values in the
+# Deployment spec).
+
+image:
+  repository: docker.io/mrmaddy/dwero-zeroday
+  # Empty means Chart.AppVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Pod-level service account. Pods never need Kubernetes API access.
+serviceAccountName: ""
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# API (zeroday serve, no --with-worker).
+api:
+  replicas: 1
+  port: 8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  probes:
+    path: /healthz
+    liveness:
+      initialDelaySeconds: 10
+      periodSeconds: 15
+    readiness:
+      initialDelaySeconds: 5
+      periodSeconds: 10
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Worker (zeroday worker). No HTTP server, so no Service and no probes.
+worker:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 1Gi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Migration Job (zeroday migrate). Runs as a Helm pre-install/pre-upgrade hook.
+migrations:
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# Non-secret ZERODAY_* settings. Empty string values are passed as empty env vars,
+# so remove a key rather than leaving it empty when you want the binary default.
+config:
+  ZERODAY_LISTEN_ADDR: "0.0.0.0:8080"
+  ZERODAY_LOG_FORMAT: "json"
+  ZERODAY_LOG_LEVEL: "info"
+  ZERODAY_JOB_TIMEOUT_SECS: "600"
+  # s3 is the default: the API and the worker are separate pods and must see the same
+  # evidence and reports. Set `local` only with persistence.existingClaim (ReadWriteMany).
+  ZERODAY_STORAGE_BACKEND: "s3"
+  # Required when the backend is s3 (the chart refuses to render without it).
+  ZERODAY_STORAGE_S3_BUCKET: ""
+  # Must match the mount path of the storage volume (the image default).
+  ZERODAY_STORAGE_PATH: "/var/lib/zeroday/objects"
+  ZERODAY_STORAGE_S3_REGION: "us-east-1"
+  ZERODAY_STORAGE_S3_ALLOW_HTTP: "false"
+  ZERODAY_REPORT_TITLE: "Security assessment report"
+  ZERODAY_REPORT_LOGO_TEXT: "ZeroDay"
+  # true = no feed downloads (air-gapped). Other outbound calls follow the allowlist.
+  ZERODAY_FEED_INTERVAL_SECS: "86400"
+  ZERODAY_RISK_WEIGHT_SEVERITY: "40"
+  ZERODAY_RISK_WEIGHT_EPSS: "25"
+  ZERODAY_RISK_WEIGHT_KEV: "25"
+  ZERODAY_RISK_WEIGHT_ASSET: "10"
+  # Optional, uncomment to use. Feed URLs default to the public sources in the binary.
+  # ZERODAY_STORAGE_S3_ENDPOINT: ""
+  # ZERODAY_FEED_KEV_URL: ""
+  # ZERODAY_FEED_EPSS_URL: ""
+  # ZERODAY_FEED_NVD_URL: ""
+  # ZERODAY_FEED_OSV_URL: ""
+  # ZERODAY_FEED_CWE_URL: ""
+  # ZERODAY_REPORT_TEMPLATE_DIR: ""
+
+# Sensitive settings. Used only when existingSecret is empty.
+# Keys must be the env var names. Set them with --set-file or a values file kept out of git.
+secrets:
+  # Required. Contains the database password. Example:
+  # postgres://zeroday:<password>@postgres:5432/zeroday
+  ZERODAY_DATABASE_URL: ""
+  # Optional NVD API key (shortens feed sync pauses).
+  ZERODAY_NVD_API_KEY: ""
+  # Optional, only for storage_backend s3. Read by the AWS SDK from the environment.
+  AWS_ACCESS_KEY_ID: ""
+  AWS_SECRET_ACCESS_KEY: ""
+  # Seals integration secrets (base64 of 32 bytes, e.g. `openssl rand -base64 32`). Back it up:
+  # without it stored integration secrets cannot be read. Unset means integration secrets are refused.
+  ZERODAY_APP_KEY: ""
+  # Optional. Enables GET /metrics for scrapers that send `Authorization: Bearer <token>`.
+  # Unset (or empty) keeps /metrics off (404). Use at least 16 characters.
+  ZERODAY_METRICS_TOKEN: ""
+
+# Name of an existing Secret to use instead of creating one. It must contain
+# ZERODAY_DATABASE_URL, and may contain ZERODAY_NVD_API_KEY and the AWS_* keys.
+existingSecret: ""
+
+# Storage. The default is s3, which is the only multi-replica setup: evidence and reports live
+# in the bucket. With s3 the chart mounts an emptyDir scratch volume that holds no data, so
+# any replica count works. The local backend needs a ReadWriteMany claim (see below) and
+# an emptyDir-only setup is single-replica only: data would stay on one pod's disk.
+# Storage for the local backend only. The API, worker, and migration pods all mount this
+# claim, so it must be ReadWriteMany. Required when config.ZERODAY_STORAGE_BACKEND is local;
+# the chart does not create it (a PVC created as a Helm hook could be deleted on upgrade).
+# With s3 the chart mounts an emptyDir scratch volume and keeps no data in it.
+persistence:
+  existingClaim: ""
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: zeroday.example.invalid
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: zeroday-tls
+  #    hosts:
+  #      - zeroday.example.invalid
+
+monitoring:
+  serviceMonitor:
+    # Rendered only when this is true AND the cluster has the monitoring.coreos.com/v1 API.
+    # Off by default. Enable it only with ZERODAY_METRICS_TOKEN set (otherwise /metrics is 404).
+    enabled: false
+    interval: 30s
+    path: /metrics
+    labels: {}
+    # Secret holding the same token as ZERODAY_METRICS_TOKEN, read by Prometheus.
+    # Leave name empty when no token is configured.
+    bearerTokenSecret:
+      name: ""
+      key: 

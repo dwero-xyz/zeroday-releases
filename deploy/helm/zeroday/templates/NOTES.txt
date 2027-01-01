@@ -1,0 +1,16 @@
+ZeroDay {{ .Chart.AppVersion }} is deployed as release "{{ .Release.Name }}".
+
+API service: {{ include "zeroday.fullname" . }} (port {{ .Values.service.port }})
+Worker deployment: {{ include "zeroday.fullname" . }}-worker
+
+{{- if eq (default "local" (index .Values.config "ZERODAY_STORAGE_BACKEND")) "local" }}
+
+Storage: local. The existing PVC ({{ .Values.persistence.existingClaim }}) is mounted for the API, worker, and migration pods. It must be ReadWriteMany.
+{{- else }}
+
+Storage: s3 (bucket {{ index .Values.config "ZERODAY_STORAGE_S3_BUCKET" }}). Evidence and reports live in the bucket, so any number of pods can run.
+{{- end }}
+Metrics: GET /metrics answers 404 unless ZERODAY_METRICS_TOKEN is set (secrets or existingSecret); then it needs `Authorization: Bearer <token>`. The ServiceMonitor is off by default; enable it only with the token set and monitoring.serviceMonitor.bearerTokenSecret pointing at the same value.
+
+Create the first admin user with the server binary, reading the password from stdin:
+  kubectl exec -i deploy/{{ include "zeroday.fullname" . }}-api -- /usr/local/bin/zeroday admin create-user --email <email> --name <name> < password.txt

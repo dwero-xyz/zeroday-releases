@@ -1,0 +1,13 @@
+# Optional TLS front door for ZeroDay (compose profile "tls").
+# Caddy issues the certificate from its own local CA (tls internal). Browsers must trust that CA:
+# see README.md.
+#
+# ZERODAY_HOSTNAME is the name or IP the browser uses (default: localhost).
+# Port 80 is redirected to HTTPS automatically by Caddy.
+{$ZERODAY_HOSTNAME:localhost} {
+	tls internal
+
+	# Caddy passes the Host header through unchanged, which the same-origin (CSRF) check needs.
+	# It also sets X-Forwarded-For, which ZeroDay trusts only from ZERODAY_TRUSTED_PROXIES.
+	reverse_proxy zeroday:8080
+}

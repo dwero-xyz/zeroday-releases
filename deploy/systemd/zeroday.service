@@ -1,0 +1,67 @@
+# zeroday.service: hardened unit for a single-host install (API and worker in one process).
+#
+# Install steps (run as root):
+#   1. Create the service user and state directory:
+#        useradd --system --home-dir /var/lib/zeroday --shell /usr/sbin/nologin zeroday
+#        install -d -o zeroday -g zeroday -m 0750 /var/lib/zeroday
+#   2. Install the binary (from the release tarball, see install.sh):
+#        install -m 0755 zeroday /usr/local/bin/zeroday
+#   3. Create /etc/zeroday/zeroday.env, readable by root only (it holds the database password):
+#        install -d -m 0755 /etc/zeroday
+#        install -m 0600 -o root -g root /dev/null /etc/zeroday/zeroday.env
+#      Put in it at least:
+#        ZERODAY_DATABASE_URL=postgres://zeroday:<password>@localhost:5432/zeroday
+#        ZERODAY_STORAGE_PATH=/var/lib/zeroday/objects
+#        ZERODAY_LISTEN_ADDR=127.0.0.1:8080
+#   4. Install and start (the server runs pending migrations before it serves):
+#        install -m 0644 deploy/systemd/zeroday.service /etc/systemd/system/
+#        systemctl daemon-reload && systemctl enable --now zeroday
+#
+# The unit does not create the database. Create it and its role first.
+
+[Unit]
+Description=ZeroDay vulnerability management (API and worker)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=zeroday
+Group=zeroday
+EnvironmentFile=/etc/zeroday/zeroday.env
+# zeroday.toml, if present, is read from the working directory.
+WorkingDirectory=/var/lib/zeroday
+ExecStart=/usr/local/bin/zeroday serve --with-worker
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Evidence store (storage_path) and the state directory are the only writable paths.
+StateDirectory=zeroday
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/zeroday
+# Outbound access is needed for feed sync, the license check-in, and for any allowlisted integration or S3 storage.
+# Inbound: the listen address is set in the env file; front it with a reverse proxy.
+
+[Install]
+WantedBy=multi-user.target

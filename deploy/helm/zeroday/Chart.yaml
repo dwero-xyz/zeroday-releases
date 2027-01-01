@@ -1,0 +1,7 @@
+apiVersion: v2
+name: zeroday
+description: ZeroDay, a self-hosted vulnerability management platform (API, worker, and migrations).
+type: application
+version: 0.0.6
+# Matches the workspace version in Cargo.toml. The image tag defaults to this value.
+appVersion: "0.0.6"

@@ -1,0 +1,19 @@
+{{- if eq (default "local" (index .Values.config "ZERODAY_STORAGE_BACKEND")) "s3" }}
+{{- $_ := required "ZERODAY_STORAGE_BACKEND is s3: set config.ZERODAY_STORAGE_S3_BUCKET" (index .Values.config "ZERODAY_STORAGE_S3_BUCKET") }}
+{{- end }}
+# Hook so it exists before the migration Job and the Deployments start.
+# before-hook-creation (not hook-succeeded) keeps it for the running pods.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "zeroday.configName" . }}
+  labels:
+    {{- include "zeroday.labels" (dict "ctx" . "component" "config") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation
+data:
+  {{- range $key, $value := .Values.config }}
+  {{ $key }}: {{ $value | toString | quote }}
+  {{- end }}
