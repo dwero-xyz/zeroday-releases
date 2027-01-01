@@ -4,7 +4,7 @@ ZeroDay is a self-hosted vulnerability management platform. It is commercial sof
 
 ZeroDay checks its license online once a day, so the server needs outbound HTTPS to `trial.dwero.xyz`.
 
-Images and binaries: Linux x86_64. Clone this repository, then pick one method.
+Images and binaries: Linux x86_64 and arm64. Clone this repository, then pick one method.
 
 ```sh
 git clone https://github.com/dwero-xyz/zeroday-releases.git && cd zeroday-releases
