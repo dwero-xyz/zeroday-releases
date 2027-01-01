@@ -19,7 +19,7 @@ docker compose up -d
 
 Keep `.env` safe and backed up: without `ZERODAY_APP_KEY`, stored integration secrets cannot be read.
 
-Create the first admin user (you are asked for a password):
+Create the first admin user (you are asked for a password of at least 12 characters):
 
 ```sh
 read -rs -p 'Password: ' PW && printf '%s\n' "$PW" | docker compose exec -T zeroday \
